@@ -12,6 +12,7 @@ from dowhy.causal_estimator import CausalEstimate
 from dowhy.causal_estimators.econml import Econml
 from dowhy.causal_identifier.identified_estimand import IdentifiedEstimand
 from dowhy.causal_refuter import CausalRefutation, CausalRefuter, choose_variables, test_significance
+from dowhy.causal_refuters import _rust_backend
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +217,27 @@ def refute_bootstrap(
         logger.warning("The sample size is larger than the population size")
 
     logger.info("Refutation over {} simulated datasets of size {} each".format(num_simulations, sample_size))
+
+    if _rust_backend.is_available():
+        rust_estimates = _rust_backend.refute_bootstrap_rust(
+            data=data,
+            target_estimand=target_estimand,
+            estimate=estimate,
+            num_simulations=num_simulations,
+            random_state=random_state,
+            sample_size=sample_size,
+            noise=noise,
+            chosen_variables=chosen_variables,
+        )
+        if rust_estimates is not None:
+            logger.info("Bootstrap refutation ran via Rust backend (causal_py)")
+            sample_estimates = rust_estimates
+            refute = CausalRefutation(
+                estimate.value, np.mean(sample_estimates), refutation_type="Refute: Bootstrap Sample Dataset"
+            )
+            refute.add_significance_test_results(test_significance(estimate, sample_estimates))
+            return refute
+        logger.debug("Rust backend unavailable for this dataset; falling back to Python")
 
     sample_estimates = Parallel(n_jobs=n_jobs, verbose=verbose)(
         delayed(_refute_once)(
